@@ -344,6 +344,9 @@ struct Overlay {
     modal: bool,
     /// `frame: "none"`: no border, corners, shadow or background; the mod draws its own.
     bare: bool,
+    /// What had the keyboard once it opened: its frame, or the handle its mod focused while
+    /// loading (fork; `bare_popup_has_keys`).
+    opened_with: Option<WeakFocusHandle>,
     /// A window: where its top left is (None: centered) and its name (`key`).
     place: Option<Point<Pixels>>,
     key: Option<String>,
@@ -3813,6 +3816,7 @@ impl AppWindow {
             fit,
             modal: spec.get("modal").and_then(Value::as_bool).unwrap_or(false),
             bare: spec.get("frame").and_then(Value::as_str) == Some("none"),
+            opened_with: window.focused(cx).map(|f| f.downgrade()),
             place,
             key: key.clone(),
             frame: spec.get("mod").and_then(Value::as_str).is_some_and(|m| m.starts_with("frame-")),
@@ -4281,9 +4285,7 @@ impl AppWindow {
             // Pane selection survives an input, float or dialog taking the keyboard. A frameless
             // popup holding it (a key catcher, like a prefix mod) keeps the ring: keys still act
             // on this pane, and nothing else on screen shows where they go.
-            if self.pane_term(p).is_some_and(|t| !t.view.read(cx).owns_keyboard_focus(window, cx))
-                && !self.overlays.iter().any(|o| o.bare && o.kind == OverlayKind::Popup && o.focus.contains_focused(window, cx))
-            {
+            if self.pane_term(p).is_some_and(|t| !t.view.read(cx).owns_keyboard_focus(window, cx)) && !self.bare_popup_has_keys(window, cx) {
                 return out;
             }
             if let Some(c) = self.model.active_tab()
@@ -4294,6 +4296,17 @@ impl AppWindow {
             out.insert(p.clone());
         }
         out
+    }
+
+    /// Whether a frameless popup holds the keyboard: somewhere inside it, or still on what had it
+    /// once it opened. GPUI judges "inside" from the last drawn frame, and a popup's mod focuses
+    /// itself while it loads, before any frame has drawn it: without the second check the ring
+    /// dropped for the frame the popup opened in (a visible flicker while slow mods redraw).
+    fn bare_popup_has_keys(&self, window: &Window, cx: &App) -> bool {
+        self.overlays.iter().any(|o| {
+            o.bare && o.kind == OverlayKind::Popup
+                && (o.focus.contains_focused(window, cx) || o.opened_with.as_ref().and_then(WeakFocusHandle::upgrade).is_some_and(|h| h.is_focused(window)))
+        })
     }
 
     /// The shown tab block's pane frame, if its panes are framed now: when
@@ -6578,6 +6591,54 @@ mod tests {
         }));
         cx.deactivate_window();
         cx.update(|window, cx| view.update(cx, |this, cx| {
+            assert!(this.focused_path(window, cx).contains("pane"));
+        }));
+    }
+
+    #[test]
+    fn pane_ring_stays_under_a_key_catcher() {
+        in_own_process("pane_ring_key_catcher");
+    }
+
+    /// A frameless popup whose mod takes the keyboard while it loads (a prefix) keeps the
+    /// pane's ring from the frame it opens in, before any frame has drawn it, until something
+    /// else takes the keyboard (a prompt's input under it); a framed one doesn't, and closing
+    /// either gives the pane its ring back.
+    #[gpui::test]
+    fn pane_ring_key_catcher(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("pane_ring_key_catcher") {
+            return;
+        }
+        let catcher = "import { View, div } from \"gpui-kit\";\n\
+            export default class Catcher extends View {\n\
+              init(_props, cx) { this.handle = cx.focus_handle(); this.handle.focus(); }\n\
+              render() { return div().track_focus(this.handle); }\n\
+            }\n";
+        let (view, cx) = open_window(cx, "catcher", catcher, json!({
+            "id": "pane", "type": "block", "content": { "terminal": "t1" }
+        }));
+        cx.update(|window, cx| view.update(cx, |this, cx| {
+            this.focused_pane = Some("pane".into());
+            this.pane_focus("pane", cx).unwrap().focus(window, cx);
+            this.open_overlay("prefix".into(), json!({"kind": "popup", "frame": "none", "mod": "catcher"}), window, cx);
+            assert!(this.copies.get("overlay:prefix").is_some_and(|c| c.root.is_some()), "the catcher loaded");
+            let popup = this.overlays.iter().find(|o| o.id == "prefix").unwrap();
+            assert!(!popup.focus.is_focused(window) && window.focused(cx).is_some(), "the catcher focused its own handle, not the popup's frame");
+            assert!(!popup.focus.contains_focused(window, cx), "no frame has drawn the catcher yet");
+            assert!(!this.pane_term("pane").unwrap().view.read(cx).owns_keyboard_focus(window, cx));
+            assert!(this.focused_path(window, cx).contains("pane"), "a key catcher keeps the ring before it is drawn");
+            let catcher = window.focused(cx).unwrap();
+            let input = cx.focus_handle();
+            input.focus(window, cx);
+            assert!(this.focused_path(window, cx).is_empty(), "an input elsewhere takes the ring while the popup stays");
+            catcher.focus(window, cx);
+            assert!(this.focused_path(window, cx).contains("pane"));
+            this.close_overlay("prefix", window, cx);
+            assert!(this.focused_path(window, cx).contains("pane"));
+            this.open_overlay("menu".into(), json!({"kind": "popup", "mod": "catcher"}), window, cx);
+            assert!(this.focused_path(window, cx).is_empty(), "a framed popup takes the ring");
+            this.close_overlay("menu", window, cx);
             assert!(this.focused_path(window, cx).contains("pane"));
         }));
     }
