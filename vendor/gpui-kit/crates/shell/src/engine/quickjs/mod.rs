@@ -4217,6 +4217,43 @@ impl ShellRuntime {
         scheduler::drain_runtime_jobs(self, window, cx);
     }
 
+    /// HERDR fork: a mod's own drag (`drag_value.rs`) over an element
+    /// (`on_drag_over`: `inside` false once, as it leaves) or dropped on it
+    /// (`on_drop_value`): `{value, label, position, local_position, bounds, inside}`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn dispatch_value_drag(
+        self: &Rc<Self>,
+        id: CallbackId,
+        what: &str,
+        dragged: &crate::DraggedValue,
+        position: gpui::Point<gpui::Pixels>,
+        bounds: gpui::Bounds<gpui::Pixels>,
+        inside: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let (json, label) = (dragged.json.clone(), dragged.label.clone());
+        self.dispatch_simple_event(id, what, window, cx, move |ctx| {
+            let payload = Object::new(ctx.clone())?;
+            payload.set("value", ctx.json_parse(json)?)?;
+            payload.set("label", label)?;
+            fn point<'js>(ctx: &Ctx<'js>, x: gpui::Pixels, y: gpui::Pixels) -> JsResult<Object<'js>> {
+                let o = Object::new(ctx.clone())?;
+                o.set("x", f32::from(x))?;
+                o.set("y", f32::from(y))?;
+                Ok(o)
+            }
+            payload.set("position", point(ctx, position.x, position.y)?)?;
+            payload.set("local_position", point(ctx, position.x - bounds.origin.x, position.y - bounds.origin.y)?)?;
+            let event_bounds = point(ctx, bounds.origin.x, bounds.origin.y)?;
+            event_bounds.set("width", f32::from(bounds.size.width))?;
+            event_bounds.set("height", f32::from(bounds.size.height))?;
+            payload.set("bounds", event_bounds)?;
+            payload.set("inside", inside)?;
+            Ok(payload)
+        });
+    }
+
     pub(crate) fn dispatch_file_drop(
         self: &Rc<Self>,
         id: CallbackId,
@@ -6498,6 +6535,16 @@ globalThis.__gpui = (() => {
     __apply(this.__id, "drag_paths", [JSON.stringify({paths, on})]);
     return this;
   };
+  // HERDR fork: a mod's own drag (drag_value.rs). The value goes as JSON and comes back parsed to
+  // on_drag_over and on_drop_value handlers, in this mod or any other.
+  methods.drag_value = function (value, options = {}) {
+    const json = JSON.stringify(value);
+    if (json === undefined) throw new TypeError("drag_value(value, options) expects a JSON value");
+    const label = options.label ?? "";
+    if (typeof label !== "string") throw new TypeError("drag_value options.label must be a string");
+    __apply(this.__id, "drag_value", [JSON.stringify({json, label: label.slice(0, 120)})]);
+    return this;
+  };
   methods.drag_tab = function (group, index) {
     const api = "drag_tab(group, index)";
     __apply(this.__id, "drag_tab", [dockTarget(group, api), groupNode(group, api), wholeAt(index, api)]);
@@ -7313,6 +7360,8 @@ impl ShellRuntime {
                 "on_mouse_up",
                 "on_mouse_down_out",
                 "on_drop",
+                "on_drag_over",
+                "on_drop_value",
                 "on_scroll_wheel",
                 "on_pinch",
                 "on_action",
@@ -8316,6 +8365,8 @@ impl ShellRuntime {
             | "on_modifiers_changed"
             | "on_mouse_down_out"
             | "on_drop"
+            | "on_drag_over"
+            | "on_drop_value"
             | "on_scroll_wheel"
             | "on_pinch"
             | "tab_bar"
@@ -8381,6 +8432,7 @@ impl ShellRuntime {
             | "tab_stop"
             | "href"
             | "drag_paths"
+            | "drag_value"
             | "id"
             | "overflow_scroll"
             | "overflow_x_scroll"
@@ -8473,6 +8525,7 @@ impl ShellRuntime {
                     "loop" => "loop",
                     "href" => "href",
                     "drag_paths" => "drag_paths",
+                    "drag_value" => "drag_value",
                     _ => "accessibility_label",
                 };
                 if name == "id"
@@ -10316,6 +10369,8 @@ fn callback_op_name(method: &str) -> Option<&'static str> {
         "on_modifiers_changed" => "on_modifiers_changed",
         "on_mouse_down_out" => "on_mouse_down_out",
         "on_drop" => "on_drop",
+        "on_drag_over" => "on_drag_over",
+        "on_drop_value" => "on_drop_value",
         "on_scroll_wheel" => "on_scroll_wheel",
         "on_pinch" => "on_pinch",
         "on_item_click" => "on_item_click",

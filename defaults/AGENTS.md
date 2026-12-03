@@ -1054,6 +1054,14 @@ A terminal on the source machine receives quoted paths without Enter.
 Local files dropped onto a remote terminal are copied there like an OS file
 drop; local folders and remote paths dropped onto another machine are refused.
 Paths containing control characters are rejected, including clipboard files.
+A mod's own drag, between its elements or to another mod's (this build):
+`.id("row").drag_value(value, { label })` makes a plain layout element drag any
+JSON value; past a 2 px move with the button held a badge with `label` follows
+the pointer over the whole window. `.on_drag_over((e, cx) => …)` hears it moving
+over an element (`e.inside`), and once as it leaves (`inside: false`);
+`.on_drop_value((e, cx) => …)` takes its release there. Both get `{value, label,
+position, local_position, bounds, inside}`. A release anywhere else (a terminal)
+drops nothing, and the press's click doesn't fire after a drag.
 `.on_hover((hovered, cx) => …)` reports pointer entry and exit on buttons
 and other interactive controls too.
 `.when(cond, (el) => …)`, `.children([...])`. Controls from `gpui-base`

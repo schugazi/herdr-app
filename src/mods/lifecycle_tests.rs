@@ -391,6 +391,76 @@ export default class extends View {
     }
 }
 
+// HERDR fork: a mod's own drag (drag_value) reaches another element's on_drag_over while
+// it moves over it (and once as it leaves) and its on_drop_value on release; a click
+// without a drag stays a click, and a release over nothing drops nothing.
+#[gpui::test]
+fn value_drags_reach_drag_over_and_drop_value(cx: &mut TestAppContext) {
+    use gpui::{MouseButton, point, px};
+    cx.update(gpui_shell::init);
+    let notes = Rc::new(RefCell::new(Vec::new()));
+    let calls = notes.clone();
+    gpui_shell::policy::set_default(Policy::new().with_host_module(
+        HostModule::new("fixture").function("note", move |a| {
+            calls.borrow_mut().push(from_host(a.value(0)?));
+            Ok(HostValue::Null)
+        })
+    ).unwrap());
+    let fixture = Fixture::new(r#"
+import { View, div } from "gpui-kit";
+import { note } from "fixture";
+export default class extends View {
+  render() {
+    return div().size_full().flex()
+      .child(div().id("source").w(200).h(100)
+        .drag_value({ kind: "file", path: "/work/a.txt" }, { label: "a.txt" })
+        .on_click(() => note("click")))
+      .child(div().id("target").w(200).h(100)
+        .on_drag_over((e) => note(["over", e.inside, e.label, e.value.path, Math.round(e.local_position.x)]))
+        .on_drop_value((e) => note(["drop", e.value.kind, e.value.path])));
+  }
+}"#);
+    let runtime = ShellRuntime::new_isolated().unwrap();
+    let window = cx.add_window(|window, cx| Mounted(runtime.try_load(&fixture.0, window, cx).unwrap()));
+    let mut visual = VisualTestContext::from_window(*window.deref(), cx);
+    visual.simulate_resize(gpui::size(px(600.), px(300.)));
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+    visual.run_until_parked();
+
+    visual.simulate_click(point(px(20.), px(20.)), Default::default());
+    visual.run_until_parked();
+    assert_eq!(*notes.borrow(), vec![json!("click")], "a click without a drag is a click");
+    notes.borrow_mut().clear();
+
+    // Over the target, out past it (leaving, once), back in, and dropped there.
+    visual.simulate_mouse_down(point(px(20.), px(20.)), MouseButton::Left, Default::default());
+    visual.simulate_mouse_move(point(px(30.), px(30.)), MouseButton::Left, Default::default());
+    visual.update(|_, cx| assert!(cx.has_active_drag()));
+    for x in [250., 260., 450., 500., 240.] {
+        visual.simulate_mouse_move(point(px(x), px(50.)), MouseButton::Left, Default::default());
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+    }
+    visual.simulate_mouse_up(point(px(240.), px(50.)), MouseButton::Left, Default::default());
+    visual.run_until_parked();
+    visual.update(|_, cx| assert!(!cx.has_active_drag()));
+    assert_eq!(*notes.borrow(), vec![
+        json!(["over", true, "a.txt", "/work/a.txt", 50]),
+        json!(["over", true, "a.txt", "/work/a.txt", 60]),
+        json!(["over", false, "a.txt", "/work/a.txt", 250]),
+        json!(["over", true, "a.txt", "/work/a.txt", 40]),
+        json!(["drop", "file", "/work/a.txt"]),
+    ]);
+    notes.borrow_mut().clear();
+
+    // Released past both: nothing is dropped, and no click.
+    visual.simulate_mouse_down(point(px(20.), px(20.)), MouseButton::Left, Default::default());
+    visual.simulate_mouse_move(point(px(500.), px(200.)), MouseButton::Left, Default::default());
+    visual.simulate_mouse_up(point(px(500.), px(200.)), MouseButton::Left, Default::default());
+    visual.run_until_parked();
+    visual.update(|_, cx| assert!(!cx.has_active_drag()));
+    assert!(notes.borrow().is_empty(), "a release over nothing drops nothing: {:?}", notes.borrow());
+}
+
 #[gpui::test]
 fn mod_run_rejects_unknown_arguments_before_queueing_a_command(cx: &mut TestAppContext) {
     cx.update(gpui_shell::init);

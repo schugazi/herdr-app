@@ -76,6 +76,8 @@ pub(crate) mod dependencies;
 pub mod dock;
 mod drag_paths;
 pub use drag_paths::DraggedPaths;
+mod drag_value;
+pub use drag_value::DraggedValue;
 pub(crate) mod engine;
 pub(crate) mod entities;
 pub(crate) mod error;

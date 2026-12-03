@@ -378,6 +378,11 @@ struct Behavior {
     on_mouse_down_out: Option<CallbackId>,
     on_drop: Option<CallbackId>,
     drag_paths: Option<crate::DraggedPaths>,
+    /// HERDR fork: a mod's own drag (`drag_value.rs`): the value this element
+    /// drags, a drag of one moving over it (and once as it leaves), and its drop.
+    drag_value: Option<crate::DraggedValue>,
+    on_drag_over: Option<CallbackId>,
+    on_drop_value: Option<CallbackId>,
     /// Wheel and trackpad scrolling over this element.
     on_scroll_wheel: Option<CallbackId>,
     /// A trackpad pinch over this element, on platforms that report one.
@@ -603,6 +608,9 @@ impl Behavior {
             || self.on_key_down.is_some()
             || self.on_drop.is_some()
             || self.drag_paths.is_some()
+            || self.drag_value.is_some()
+            || self.on_drag_over.is_some()
+            || self.on_drop_value.is_some()
             || self.on_key_up.is_some()
             || self.on_modifiers_changed.is_some()
             || !self.on_mouse_down.is_empty()
@@ -1801,6 +1809,49 @@ where
             cx.new(|_| crate::drag_paths::DraggedPathsPreview { paths: paths.clone(), cursor_offset })
         });
     }
+    // HERDR fork: a mod's own drag (`drag_value.rs`). GPUI takes one drag per
+    // element, so `drag_paths` wins where an element has both.
+    else if let Some(value) = &behavior.drag_value {
+        element = element.on_drag(value.clone(), |value, cursor_offset, _, cx| {
+            cx.stop_propagation();
+            cx.new(|_| crate::drag_value::DraggedValuePreview { label: value.label.clone(), cursor_offset })
+        });
+    }
+    if behavior.on_drag_over.is_some() || behavior.on_drop_value.is_some() {
+        // The box a drop is reported against, and whether the pointer was over it
+        // at the last drag move, so leaving is reported once. Read again at each
+        // prepaint: a redraw mid-drag makes these closures anew.
+        let bounds = Rc::new(Cell::new(None::<Bounds<Pixels>>));
+        let inside = Rc::new(Cell::new(false));
+        let (bounds_writer, inside_writer) = (Rc::clone(&bounds), Rc::clone(&inside));
+        element = element.on_prepaint(move |value, window, cx| {
+            bounds_writer.set(Some(value));
+            inside_writer.set(cx.has_active_drag() && value.contains(&window.mouse_position()));
+        });
+        if let Some(callback) = behavior.on_drag_over {
+            let runtime = Rc::downgrade(runtime);
+            element = element.on_drag_move(move |event: &gpui::DragMoveEvent<crate::DraggedValue>, window, cx| {
+                let now = event.bounds.contains(&event.event.position);
+                if !now && !inside.get() {
+                    return;
+                }
+                inside.set(now);
+                let value = event.drag(cx).clone();
+                if let Some(runtime) = runtime.upgrade() {
+                    runtime.dispatch_value_drag(callback, "drag over", &value, event.event.position, event.bounds, now, window, cx);
+                }
+            });
+        }
+        if let Some(callback) = behavior.on_drop_value {
+            let runtime = Rc::downgrade(runtime);
+            element = element.on_drop(move |value: &crate::DraggedValue, window, cx| {
+                let Some(at) = bounds.get() else { return };
+                if let Some(runtime) = runtime.upgrade() {
+                    runtime.dispatch_value_drag(callback, "value drop", value, window.mouse_position(), at, true, window, cx);
+                }
+            });
+        }
+    }
     if let Some(callback) = behavior.on_drop {
         let runtime = Rc::downgrade(runtime);
         element = element.on_drop(move |paths: &gpui::ExternalPaths, window, cx| {
@@ -2045,6 +2096,9 @@ fn warn_unhonoured_input(component: &Component, behavior: &Behavior) {
         ("on_key_up", behavior.on_key_up.is_some()),
         ("on_drop", behavior.on_drop.is_some()),
         ("drag_paths", behavior.drag_paths.is_some()),
+        ("drag_value", behavior.drag_value.is_some()),
+        ("on_drag_over", behavior.on_drag_over.is_some()),
+        ("on_drop_value", behavior.on_drop_value.is_some()),
         (
             "on_modifiers_changed",
             behavior.on_modifiers_changed.is_some(),
@@ -2749,6 +2803,8 @@ pub(in crate::materialize) fn resolve_ops(
                 "on_mouse_up_middle" => behavior.on_mouse_up.push((MouseButton::Middle, *id)),
                 "on_mouse_down_out" => behavior.on_mouse_down_out = Some(*id),
                 "on_drop" => behavior.on_drop = Some(*id),
+                "on_drag_over" => behavior.on_drag_over = Some(*id),
+                "on_drop_value" => behavior.on_drop_value = Some(*id),
                 "on_scroll_wheel" => behavior.on_scroll_wheel = Some(*id),
                 "on_pinch" => behavior.on_pinch = Some(*id),
                 "on_resize" => behavior.on_resize = Some(*id),
@@ -3450,6 +3506,10 @@ fn apply_behavior(behavior: &mut Behavior, name: &str, args: &[Bridged]) {
         }
         "drag_paths" => {
             behavior.drag_paths = args.first().and_then(|v| v.as_str().ok())
+                .and_then(|v| serde_json::from_str(v).ok());
+        }
+        "drag_value" => {
+            behavior.drag_value = args.first().and_then(|v| v.as_str().ok())
                 .and_then(|v| serde_json::from_str(v).ok());
         }
         "href" => {

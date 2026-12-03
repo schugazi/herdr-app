@@ -1154,6 +1154,15 @@ const CONTEXT_AND_VIEW: &str = r#"  /**
     bounds: import("gpui-shell").ElementBounds;
     modifiers: Modifiers;
   }
+  /** HERDR fork. What `on_drag_over` and `on_drop_value` receive: the dragged `value` (as `drag_value` gave it), its label, the pointer, this element's box, and whether the pointer is over it. */
+  export interface ValueDragEvent {
+    value: unknown;
+    label: string;
+    position: Point;
+    local_position: Point;
+    bounds: import("gpui-shell").ElementBounds;
+    inside: boolean;
+  }
 
   /**
    * What an `on_mouse_down`, `on_mouse_up` or `on_mouse_down_out` handler
@@ -1472,6 +1481,23 @@ const ELEMENT_METHODS: &str = r#"    /**
     drag_paths<Self extends Element>(this: Self, paths: string[], options?: { on?: string | null }): Self;
     /** Files dropped from outside the app, as absolute paths. Use on a plain layout element. */
     on_drop<Self extends Element>(this: Self, handler: (event: { paths: string[] }, cx: Context) => void): Self;
+    /**
+     * HERDR fork. Makes a plain layout element the source of a mod's own drag,
+     * carrying any JSON value: past a 2 px move with the button held, a badge
+     * showing `label` follows the pointer over the whole window, until the
+     * release. Elements with `on_drag_over` follow it and one with
+     * `on_drop_value` under the release takes it, in this mod or any other; a
+     * release anywhere else (a terminal) drops nothing. A drag cancels the
+     * press's click, so the item's own click still opens it.
+     */
+    drag_value<Self extends Element>(this: Self, value: unknown, options?: { label?: string }): Self;
+    /**
+     * HERDR fork. A `drag_value` drag moving over this element (`inside` true),
+     * and once as it leaves (`inside` false). Plain layout elements only.
+     */
+    on_drag_over<Self extends Element>(this: Self, handler: (event: ValueDragEvent, cx: Context) => void): Self;
+    /** HERDR fork. A `drag_value` drag released over this element. Plain layout elements only. */
+    on_drop_value<Self extends Element>(this: Self, handler: (event: ValueDragEvent, cx: Context) => void): Self;
     /**
      * GPUI `InteractiveElement::on_scroll_wheel`: wheel and trackpad scrolling
      * over this element.
@@ -4057,6 +4083,9 @@ mod tests {
         "on_mouse_down_out",
         "on_drop",
         "drag_paths",
+        "drag_value",
+        "on_drag_over",
+        "on_drop_value",
         "on_scroll_wheel",
         "on_pinch",
         "on_action",
