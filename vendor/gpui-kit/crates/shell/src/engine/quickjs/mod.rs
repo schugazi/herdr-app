@@ -6542,7 +6542,7 @@ globalThis.__gpui = (() => {
     if (json === undefined) throw new TypeError("drag_value(value, options) expects a JSON value");
     const label = options.label ?? "";
     if (typeof label !== "string") throw new TypeError("drag_value options.label must be a string");
-    __apply(this.__id, "drag_value", [JSON.stringify({json, label: label.slice(0, 120)})]);
+    __apply(this.__id, "drag_value", [JSON.stringify({json, label: Array.from(label.replace(/[\ud800-\udfff]/gu, "�")).slice(0, 120).join("")})]);
     return this;
   };
   methods.drag_tab = function (group, index) {

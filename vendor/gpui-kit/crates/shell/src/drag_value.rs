@@ -4,8 +4,41 @@
 //! mod's element follow it and take it. A release where nothing takes it (a
 //! terminal, which takes only paths) drops nothing, and GPUI ends the drag there.
 
-use gpui::{Context, IntoElement, ParentElement, Pixels, Point, Render, Styled, Window, div, px};
+use std::cell::RefCell;
+
+use gpui::{App, Context, IntoElement, ParentElement, Pixels, Point, Render, Styled, Window, div, px};
 use serde::Deserialize;
+
+thread_local! {
+    /// The value drag `on_drag_over` targets last saw, and whether its end is
+    /// already being cleared. One at a time: GPUI has one active drag.
+    static SEEN: RefCell<Option<(DraggedValue, bool)>> = const { RefCell::new(None) };
+}
+
+/// An `on_drag_over` target saw `value` move.
+pub(crate) fn seen(value: &DraggedValue) {
+    SEEN.with(|seen| *seen.borrow_mut() = Some((value.clone(), false)));
+}
+
+/// At a target's prepaint: the drag that ended since the targets last saw it
+/// (dropped, or cancelled with Escape), so each target drawn in this frame
+/// gets its leave; cleared once the frame is done.
+pub(crate) fn ended(active: bool, window: &Window, cx: &mut App) -> Option<DraggedValue> {
+    if active {
+        return None;
+    }
+    SEEN.with(|seen| {
+        let mut seen = seen.borrow_mut();
+        let (value, clearing) = seen.as_mut()?;
+        if !*clearing {
+            *clearing = true;
+            window.defer(cx, |_, _| {
+                SEEN.with(|seen| seen.borrow_mut().take());
+            });
+        }
+        Some(value.clone())
+    })
+}
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct DraggedValue {

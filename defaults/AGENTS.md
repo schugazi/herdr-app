@@ -1058,10 +1058,13 @@ A mod's own drag, between its elements or to another mod's (this build):
 `.id("row").drag_value(value, { label })` makes a plain layout element drag any
 JSON value; past a 2 px move with the button held a badge with `label` follows
 the pointer over the whole window. `.on_drag_over((e, cx) => …)` hears it moving
-over an element (`e.inside`), and once as it leaves (`inside: false`);
+over an element (`e.inside`, by the hit test a drop uses: a clipped or covered
+part doesn't count), and `inside: false` as it leaves or the drag ends there (a
+drop, Escape); a leave can come twice, and without an enter first.
 `.on_drop_value((e, cx) => …)` takes its release there. Both get `{value, label,
-position, local_position, bounds, inside}`. A release anywhere else (a terminal)
-drops nothing, and the press's click doesn't fire after a drag.
+position, local_position, bounds, inside}`; the label is cut at 120 characters.
+A release anywhere else (a terminal) drops nothing, and the press's click
+doesn't fire after a drag.
 `.on_hover((hovered, cx) => …)` reports pointer entry and exit on buttons
 and other interactive controls too.
 `.when(cond, (el) => …)`, `.children([...])`. Controls from `gpui-base`

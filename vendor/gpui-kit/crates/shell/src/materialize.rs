@@ -1810,47 +1810,65 @@ where
         });
     }
     // HERDR fork: a mod's own drag (`drag_value.rs`). GPUI takes one drag per
-    // element, so `drag_paths` wins where an element has both.
-    else if let Some(value) = &behavior.drag_value {
+    // element: `drag_paths` wins where an element has both, and a dock tab
+    // (`drag_tab`, wired in `components::dock`) keeps its own.
+    else if let Some(value) = &behavior.drag_value
+        && !behavior.dock_commands.iter().any(|action| matches!(action.command(), crate::dock::DockCommand::DragTab { .. }))
+    {
         element = element.on_drag(value.clone(), |value, cursor_offset, _, cx| {
             cx.stop_propagation();
             cx.new(|_| crate::drag_value::DraggedValuePreview { label: value.label.clone(), cursor_offset })
         });
     }
-    if behavior.on_drag_over.is_some() || behavior.on_drop_value.is_some() {
-        // The box a drop is reported against, and whether the pointer was over it
-        // at the last drag move, so leaving is reported once. Read again at each
-        // prepaint: a redraw mid-drag makes these closures anew.
-        let bounds = Rc::new(Cell::new(None::<Bounds<Pixels>>));
-        let inside = Rc::new(Cell::new(false));
-        let (bounds_writer, inside_writer) = (Rc::clone(&bounds), Rc::clone(&inside));
-        element = element.on_prepaint(move |value, window, cx| {
-            bounds_writer.set(Some(value));
-            inside_writer.set(cx.has_active_drag() && value.contains(&window.mouse_position()));
-        });
-        if let Some(callback) = behavior.on_drag_over {
+    if let Some(callback) = behavior.on_drag_over {
+        // Every move of a drag is reported while the pointer is over the
+        // element by the window's hit test (as a drop finds it, clipping and
+        // elements over it counted), and the first move off it as a leave.
+        // `reported` starts true because a redraw mid-drag makes this closure
+        // anew: one extra leave after a redraw is harmless, a lost one would
+        // leave the element showing a drag that has gone. A drag that ends
+        // with no move off it (a drop, Escape) gets its leave at the next
+        // prepaint (`drag_value::ended`).
+        let reported = Rc::new(Cell::new(true));
+        {
             let runtime = Rc::downgrade(runtime);
             element = element.on_drag_move(move |event: &gpui::DragMoveEvent<crate::DraggedValue>, window, cx| {
-                let now = event.bounds.contains(&event.event.position);
-                if !now && !inside.get() {
+                let value = event.drag(cx).clone();
+                crate::drag_value::seen(&value);
+                if !event.hovered && !reported.get() {
                     return;
                 }
-                inside.set(now);
-                let value = event.drag(cx).clone();
+                reported.set(event.hovered);
                 if let Some(runtime) = runtime.upgrade() {
-                    runtime.dispatch_value_drag(callback, "drag over", &value, event.event.position, event.bounds, now, window, cx);
+                    runtime.dispatch_value_drag(callback, "drag over", &value, event.event.position, event.bounds, event.hovered, window, cx);
                 }
             });
         }
-        if let Some(callback) = behavior.on_drop_value {
-            let runtime = Rc::downgrade(runtime);
-            element = element.on_drop(move |value: &crate::DraggedValue, window, cx| {
-                let Some(at) = bounds.get() else { return };
-                if let Some(runtime) = runtime.upgrade() {
-                    runtime.dispatch_value_drag(callback, "value drop", value, window.mouse_position(), at, true, window, cx);
-                }
-            });
-        }
+        let runtime = Rc::downgrade(runtime);
+        element = element.on_prepaint(move |bounds, window, cx| {
+            if let Some(value) = crate::drag_value::ended(cx.has_active_drag(), window, cx) {
+                let runtime = runtime.clone();
+                window.defer(cx, move |window, cx| {
+                    if let Some(runtime) = runtime.upgrade() {
+                        runtime.dispatch_value_drag(callback, "drag over", &value, window.mouse_position(), bounds, false, window, cx);
+                    }
+                });
+            }
+        });
+    }
+    if let Some(callback) = behavior.on_drop_value {
+        // GPUI's drop goes to the element its hit test finds under the release.
+        // The box is taken at prepaint, as `on_mouse_move`'s is.
+        let bounds = Rc::new(Cell::new(None::<Bounds<Pixels>>));
+        let writer = Rc::clone(&bounds);
+        element = element.on_prepaint(move |value, _, _| writer.set(Some(value)));
+        let runtime = Rc::downgrade(runtime);
+        element = element.on_drop(move |value: &crate::DraggedValue, window, cx| {
+            let Some(at) = bounds.get() else { return };
+            if let Some(runtime) = runtime.upgrade() {
+                runtime.dispatch_value_drag(callback, "value drop", value, window.mouse_position(), at, true, window, cx);
+            }
+        });
     }
     if let Some(callback) = behavior.on_drop {
         let runtime = Rc::downgrade(runtime);

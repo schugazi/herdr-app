@@ -392,8 +392,9 @@ export default class extends View {
 }
 
 // HERDR fork: a mod's own drag (drag_value) reaches another element's on_drag_over while
-// it moves over it (and once as it leaves) and its on_drop_value on release; a click
-// without a drag stays a click, and a release over nothing drops nothing.
+// it moves over it, as it leaves (also when it ends there: a drop, Escape) and its
+// on_drop_value on release; a click without a drag stays a click, a release over nothing
+// drops nothing, and a label cut at 120 characters stays whole characters.
 #[gpui::test]
 fn value_drags_reach_drag_over_and_drop_value(cx: &mut TestAppContext) {
     use gpui::{MouseButton, point, px};
@@ -406,17 +407,24 @@ fn value_drags_reach_drag_over_and_drop_value(cx: &mut TestAppContext) {
             Ok(HostValue::Null)
         })
     ).unwrap());
+    // Leaves are noted only after an enter: one may come twice (after a redraw), which
+    // targets are told to expect.
     let fixture = Fixture::new(r#"
 import { View, div } from "gpui-kit";
 import { note } from "fixture";
+const LABEL = "a".repeat(119) + "😀b";
+let was = false;
 export default class extends View {
   render() {
     return div().size_full().flex()
       .child(div().id("source").w(200).h(100)
-        .drag_value({ kind: "file", path: "/work/a.txt" }, { label: "a.txt" })
+        .drag_value({ kind: "file", path: "/work/a.txt" }, { label: LABEL })
         .on_click(() => note("click")))
       .child(div().id("target").w(200).h(100)
-        .on_drag_over((e) => note(["over", e.inside, e.label, e.value.path, Math.round(e.local_position.x)]))
+        .on_drag_over((e) => {
+          if (e.inside || was) note(["over", e.inside, e.label === LABEL.slice(0, 121), e.value.path, Math.round(e.local_position.x)]);
+          was = e.inside;
+        })
         .on_drop_value((e) => note(["drop", e.value.kind, e.value.path])));
   }
 }"#);
@@ -441,14 +449,34 @@ export default class extends View {
         visual.update(|window, cx| window.draw(cx).clear(cx));
     }
     visual.simulate_mouse_up(point(px(240.), px(50.)), MouseButton::Left, Default::default());
+    visual.update(|window, cx| window.draw(cx).clear(cx));
     visual.run_until_parked();
     visual.update(|_, cx| assert!(!cx.has_active_drag()));
     assert_eq!(*notes.borrow(), vec![
-        json!(["over", true, "a.txt", "/work/a.txt", 50]),
-        json!(["over", true, "a.txt", "/work/a.txt", 60]),
-        json!(["over", false, "a.txt", "/work/a.txt", 250]),
-        json!(["over", true, "a.txt", "/work/a.txt", 40]),
+        json!(["over", true, true, "/work/a.txt", 50]),
+        json!(["over", true, true, "/work/a.txt", 60]),
+        json!(["over", false, true, "/work/a.txt", 250]),
+        json!(["over", true, true, "/work/a.txt", 40]),
         json!(["drop", "file", "/work/a.txt"]),
+        json!(["over", false, true, "/work/a.txt", 40]),
+    ], "the label keeps its emoji whole (119 a's, then 😀, cut before b)");
+    notes.borrow_mut().clear();
+
+    // Cancelled over the target (Herdr's Escape): it hears the drag leave at the next frame.
+    visual.simulate_mouse_down(point(px(20.), px(20.)), MouseButton::Left, Default::default());
+    visual.simulate_mouse_move(point(px(30.), px(30.)), MouseButton::Left, Default::default());
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+    visual.simulate_mouse_move(point(px(250.), px(50.)), MouseButton::Left, Default::default());
+    visual.update(|window, cx| {
+        assert!(cx.stop_active_drag(window));
+        window.draw(cx).clear(cx);
+    });
+    visual.run_until_parked();
+    visual.simulate_mouse_up(point(px(250.), px(50.)), MouseButton::Left, Default::default());
+    visual.run_until_parked();
+    assert_eq!(*notes.borrow(), vec![
+        json!(["over", true, true, "/work/a.txt", 50]),
+        json!(["over", false, true, "/work/a.txt", 50]),
     ]);
     notes.borrow_mut().clear();
 

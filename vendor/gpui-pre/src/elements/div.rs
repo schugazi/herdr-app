@@ -70,6 +70,10 @@ pub struct DragMoveEvent<T> {
 
     /// The bounds of this element.
     pub bounds: Bounds<Pixels>,
+
+    /// HERDR fork: whether the pointer is over this element by the window's hit
+    /// test (clipping and elements drawn over it count), as a drop would find it.
+    pub hovered: bool,
     drag: PhantomData<T>,
     dragged_item: Arc<dyn Any>,
 }
@@ -373,6 +377,7 @@ impl Interactivity {
                         &DragMoveEvent {
                             event: event.clone(),
                             bounds: hitbox.bounds,
+                            hovered: hitbox.is_hovered_at(event.position, window),
                             drag: PhantomData,
                             dragged_item: Arc::clone(&drag.value),
                         },

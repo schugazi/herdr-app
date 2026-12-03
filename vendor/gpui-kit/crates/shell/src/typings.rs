@@ -1492,8 +1492,9 @@ const ELEMENT_METHODS: &str = r#"    /**
      */
     drag_value<Self extends Element>(this: Self, value: unknown, options?: { label?: string }): Self;
     /**
-     * HERDR fork. A `drag_value` drag moving over this element (`inside` true),
-     * and once as it leaves (`inside` false). Plain layout elements only.
+     * HERDR fork. A `drag_value` drag moving over this element (`inside` true, by
+     * the hit test a drop uses), and as it leaves or ends here (`inside` false;
+     * it can come twice, or without an enter). Plain layout elements only.
      */
     on_drag_over<Self extends Element>(this: Self, handler: (event: ValueDragEvent, cx: Context) => void): Self;
     /** HERDR fork. A `drag_value` drag released over this element. Plain layout elements only. */
