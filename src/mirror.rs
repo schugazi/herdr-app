@@ -251,7 +251,7 @@ mod tests {
     #[test]
     fn remote_roundtrip_qualifies_only_identity_not_mod_props() {
         let mut m = model();
-        m.split_with("p", Axis::Row, Node::block("mod", Content::Mod { name: "test".into(), props: serde_json::json!({"terminal":"t1"}) }));
+        m.split_with_on("p", Axis::Row, false, Node::block("mod", Content::Mod { name: "test".into(), props: serde_json::json!({"terminal":"t1"}) }));
         let doc = Document::capture(&m, None);
         doc.replace(&mut m, Some("mac"));
         assert_eq!(m.address_of("mac/p").as_deref(), Some("mac/t1"));

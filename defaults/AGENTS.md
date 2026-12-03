@@ -593,7 +593,7 @@ The main ones:
   `tab.new` keeps the shown space and the target space's selected tab (with no
   space shown, the new space is shown), for work the person looks at later;
   such tabs go last in their space, in the order made. `focus` is a boolean.
-- Panes: `pane.split {direction: "right" | "down", pane?, argv? | mod?, props?}` (a new
+- Panes: `pane.split {direction: "right" | "down" | "left" | "up", pane?, argv? | mod?, props?}` (a new
   terminal, or a mod pane), `pane.close {pane?}`,
   `pane.zoom {pane?, on?}`, `pane.focus {pane | terminal}`, `pane.go {direction}`,
   `pane.swap {pane?, direction | target}`.
@@ -1063,8 +1063,15 @@ part doesn't count), and `inside: false` as it leaves or the drag ends there (a
 drop, Escape); a leave can come twice, and without an enter first.
 `.on_drop_value((e, cx) => …)` takes its release there. Both get `{value, label,
 position, local_position, bounds, inside}`; the label is cut at 120 characters.
-A release anywhere else (a terminal) drops nothing, and the press's click
-doesn't fire after a drag.
+With `{ label, panes: true }`, over a pane's outer quarter (a terminal's too,
+a zoomed one too, not where something covers it) the drag shows where a pane
+would open on that side, as a pane dragged there does; released there, it
+reaches no element but sets the shared `herdr.value-drop` to `{id, at, value,
+label, pane, direction}` (`at` in ms, direction as `pane.split` takes it), for
+the mod that made the drag to open its pane there (once per id, and only a
+fresh one: a mod hidden at the drop sees it when shown again). A release
+anywhere else (a pane's middle, a terminal) drops nothing, and the press's
+click doesn't fire after a drag.
 `.on_hover((hovered, cx) => …)` reports pointer entry and exit on buttons
 and other interactive controls too.
 `.when(cond, (el) => …)`, `.children([...])`. Controls from `gpui-base`

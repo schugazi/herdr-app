@@ -1488,9 +1488,12 @@ const ELEMENT_METHODS: &str = r#"    /**
      * release. Elements with `on_drag_over` follow it and one with
      * `on_drop_value` under the release takes it, in this mod or any other; a
      * release anywhere else (a terminal) drops nothing. A drag cancels the
-     * press's click, so the item's own click still opens it.
+     * press's click, so the item's own click still opens it. With `panes`,
+     * a pane's outer quarter shows where a pane would open on that side, and
+     * a release there sets the shared `herdr.value-drop` instead (`{id, at,
+     * value, label, pane, direction}`), for the mod to open its pane there.
      */
-    drag_value<Self extends Element>(this: Self, value: unknown, options?: { label?: string }): Self;
+    drag_value<Self extends Element>(this: Self, value: unknown, options?: { label?: string, panes?: boolean }): Self;
     /**
      * HERDR fork. A `drag_value` drag moving over this element (`inside` true, by
      * the hit test a drop uses), and as it leaves or ends here (`inside` false;

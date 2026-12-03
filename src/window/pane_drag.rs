@@ -97,12 +97,72 @@ impl AppWindow {
         }
     }
 
+    /// The shown tab's pane under `at` but `except`, of those `exposed` lets through, and its zone.
+    fn zone_at(&self, except: Option<&str>, at: Point<Pixels>, exposed: impl Fn(&str) -> bool) -> Option<(String, Option<Edge>)> {
+        let shown = self.model.active_tab()?;
+        let bounds = self.bounds.borrow();
+        shown.shown().visible_blocks().into_iter().filter(|n| n.is_pane() && Some(n.id.as_str()) != except && exposed(&n.id))
+            .find_map(|n| Some((n.id.clone(), drop_zone(*bounds.get(&n.id)?, at)?)))
+    }
+
     fn pane_target(&self, at: Point<Pixels>) -> Option<(String, Option<Edge>)> {
         let d = self.pane_drag.as_ref()?;
-        let tab = self.model.active_tab().filter(|t| t.id == d.tab && t.zoomed.is_none())?;
-        let bounds = self.bounds.borrow();
-        tab.shown().visible_blocks().into_iter().filter(|n| n.is_pane() && n.id != d.pane)
-            .find_map(|n| Some((n.id.clone(), drop_zone(*bounds.get(&n.id)?, at)?)))
+        self.model.active_tab().filter(|t| t.id == d.tab && t.zoomed.is_none())?;
+        self.zone_at(Some(&d.pane), at, |_| true)
+    }
+
+    /// HERDR fork: a mod's own drag (`drag_value` with `panes`) over a pane's outer quarter would open beside it on
+    /// that side, as a pane dragged there moves; the middle opens nothing. A zoomed pane counts (the split unzooms).
+    /// Only a pane drawn in the last frame and not covered there (a window, a float, a maximized side panel over it:
+    /// `pane_hits`), so a drop meant for what covers it reaches that.
+    fn value_target(&self, at: Point<Pixels>, window: &Window, cx: &App) -> Option<(String, Edge)> {
+        if !cx.active_drag_value::<gpui_shell::DraggedValue>()?.panes {
+            return None;
+        }
+        let hits = self.pane_hits.borrow();
+        let (pane, edge) = self.zone_at(None, at, |id| hits.get(id).is_some_and(|h| h.is_hovered_at(at, window)))?;
+        Some((pane, edge?))
+    }
+
+    fn value_move(&mut self, at: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
+        let target = self.value_target(at, window, cx);
+        if target != self.value_drop {
+            self.value_drop = target;
+            cx.notify();
+        }
+    }
+
+    /// A mod's drag released on a pane's edge goes to mods as the shared `herdr.value-drop`
+    /// (`{id, at, value, label, pane, direction}`, `at` in ms, direction as `pane.split` takes it), for the mod it came
+    /// from to open there; nothing else takes that release.
+    fn value_release(&mut self, at: Point<Pixels>, window: &Window, cx: &mut Context<Self>) -> bool {
+        let target = self.value_target(at, window, cx);
+        if self.value_drop.take().is_some() {
+            cx.notify();
+        }
+        let Some((pane, edge)) = target else { return false };
+        let Some(drag) = cx.active_drag_value::<gpui_shell::DraggedValue>() else { return false };
+        let value: Value = serde_json::from_str(&drag.json).unwrap_or(Value::Null);
+        let direction = match edge { Edge::Left => "left", Edge::Right => "right", Edge::Top => "up", Edge::Bottom => "down" };
+        let ms = SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+        crate::mods::set_shared("herdr.value-drop".into(), json!({
+            "id": format!("{ms} {pane}"), "at": ms, "value": value, "label": drag.label, "pane": pane, "direction": direction,
+        }));
+        true
+    }
+
+    /// Where a dropped pane or item would go: half the target pane on its edge's side, or the whole pane (a swap).
+    fn zone_preview(&self, id: &str, edge: Option<Edge>) -> Option<AnyElement> {
+        let mut b = *self.bounds.borrow().get(id)?;
+        match edge {
+            Some(Edge::Left) => b.size.width /= 2.,
+            Some(Edge::Right) => { b.size.width /= 2.; b.origin.x += b.size.width; }
+            Some(Edge::Top) => b.size.height /= 2.,
+            Some(Edge::Bottom) => { b.size.height /= 2.; b.origin.y += b.size.height; }
+            None => {}
+        }
+        Some(div().absolute().left(b.origin.x).top(b.origin.y).w(b.size.width).h(b.size.height)
+            .bg(c("accent").opacity(0.18)).border_2().border_color(c("accent")).into_any_element())
     }
 
     fn pane_move(&mut self, at: Point<Pixels>, pressed: bool, cx: &mut Context<Self>) {
@@ -145,37 +205,30 @@ impl AppWindow {
     }
 
     pub(super) fn pane_drag_layer(&self, cx: &mut Context<Self>) -> AnyElement {
-        let preview = self.pane_drag.as_ref().and_then(|d| d.target.as_ref()).and_then(|(id, edge)| {
-            let mut b = *self.bounds.borrow().get(id)?;
-            match edge {
-                Some(Edge::Left) => b.size.width /= 2.,
-                Some(Edge::Right) => { b.size.width /= 2.; b.origin.x += b.size.width; }
-                Some(Edge::Top) => b.size.height /= 2.,
-                Some(Edge::Bottom) => { b.size.height /= 2.; b.origin.y += b.size.height; }
-                None => {}
-            }
-            Some(div().absolute().left(b.origin.x).top(b.origin.y).w(b.size.width).h(b.size.height)
-                .bg(c("accent").opacity(0.18)).border_2().border_color(c("accent")).into_any_element())
-        });
+        let preview = self.pane_drag.as_ref().and_then(|d| d.target.as_ref()).and_then(|(id, edge)| self.zone_preview(id, *edge));
+        // A drag cancelled with Escape sends no move: its highlight goes with the drag.
+        let value_preview = self.value_drop.as_ref().filter(|_| cx.active_drag_value::<gpui_shell::DraggedValue>().is_some())
+            .and_then(|(id, edge)| self.zone_preview(id, Some(*edge)));
         let this = cx.entity().downgrade();
         div().id("pane-drag-layer").absolute().inset_0()
             .when(self.pane_drag.is_some(), |d| d.occlude().cursor(CursorStyle::ClosedHand))
-            .children(preview).child(canvas(
+            .children(preview).children(value_preview).child(canvas(
             |_, _, _| {},
             move |_, _, window, _| {
                 let t = this.clone();
-                window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _, cx| {
+                window.on_mouse_event(move |ev: &MouseMoveEvent, phase, window, cx| {
                     if phase == DispatchPhase::Capture {
                         let _ = t.update(cx, |this, cx| {
                             this.pane_hover(ev.position, cx);
                             this.pane_move(ev.position, ev.pressed_button == Some(MouseButton::Left), cx);
+                            this.value_move(ev.position, window, cx);
                         });
                     }
                 });
                 let t = this.clone();
                 window.on_mouse_event(move |ev: &MouseUpEvent, phase, window, cx| {
                     if phase == DispatchPhase::Capture && ev.button == MouseButton::Left
-                        && t.update(cx, |this, cx| this.pane_release(ev.position, window, cx)).unwrap_or(false)
+                        && t.update(cx, |this, cx| this.pane_release(ev.position, window, cx) || this.value_release(ev.position, window, cx)).unwrap_or(false)
                     { cx.stop_propagation(); }
                 });
             },

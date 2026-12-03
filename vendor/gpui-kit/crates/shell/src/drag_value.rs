@@ -46,6 +46,9 @@ pub struct DraggedValue {
     pub json: String,
     /// What the preview shows.
     pub label: String,
+    /// Whether a release on a pane's edge may open it there (the app's `herdr.value-drop`).
+    #[serde(default)]
+    pub panes: bool,
 }
 
 pub(crate) struct DraggedValuePreview {

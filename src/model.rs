@@ -330,16 +330,22 @@ impl Model {
 
     /// Splits `target` (a pane) with a new terminal pane and focuses it.
     pub fn split(&mut self, target: &str, axis: Axis, new_pane: &str, address: &str) -> bool {
-        self.split_with(target, axis, pane(new_pane, address))
+        self.split_with_on(target, axis, false, pane(new_pane, address))
     }
 
-    /// Splits a pane with any block: a terminal, or a mod (a viewer beside the shell).
-    pub fn split_with(&mut self, target: &str, axis: Axis, block: Node) -> bool {
+    /// HERDR fork: `split`, the new pane before the target when `before` (left, above).
+    pub fn split_on(&mut self, target: &str, axis: Axis, before: bool, new_pane: &str, address: &str) -> bool {
+        self.split_with_on(target, axis, before, pane(new_pane, address))
+    }
+
+    /// Splits a pane with any block: a terminal, or a mod (a viewer beside the shell); the block goes before the
+    /// target when `before` (left, above: HERDR fork, whose name `_on` marks it).
+    pub fn split_with_on(&mut self, target: &str, axis: Axis, before: bool, block: Node) -> bool {
         let machine = self.space_of(target).and_then(|s| s.machine.clone());
         let container = self.fresh_id_on("s", machine.as_deref());
         let new_pane = block.id.clone();
         let Some(c) = self.tab_of_mut(target) else { return false };
-        if !c.root.split(target, axis, block, container) {
+        if !c.root.split_on(target, axis, before, block, container) {
             return false;
         }
         c.zoomed = None;
@@ -883,7 +889,7 @@ mod tests {
     fn a_mod_is_a_pane_beside_terminals() {
         let mut m = model_with_one();
         let viewer = Node::block("x2", Content::Mod { name: "markdown".into(), props: json!({ "file": "README.md" }) });
-        assert!(m.split_with("x1", Axis::Row, viewer));
+        assert!(m.split_with_on("x1", Axis::Row, false, viewer));
         let c = m.tab("c1").unwrap();
         assert_eq!(c.root.panes().len(), 2);
         assert_eq!(c.focused.as_deref(), Some("x2"));
@@ -892,6 +898,36 @@ mod tests {
         assert_eq!(m.address_of("x2"), None);
         assert_eq!(m.remove_pane("x1"), (false, false));
         assert_eq!(m.tab("c1").unwrap().root.panes().len(), 1);
+    }
+
+    /// HERDR fork: `pane.split` "left" and "up" (`before`) put the new pane before the target, "right" and "down"
+    /// after it, in a container of its axis (wrapping the target, or its parent of that axis), focused; a target of a
+    /// fixed size keeps it, and the new pane takes a share.
+    #[test]
+    fn splits_open_on_either_side_and_keep_the_targets_size() {
+        use crate::layout::{Kind, Size};
+        let viewer = |id: &str| Node::block(id, Content::Mod { name: "markdown".into(), props: json!({}) });
+        let order = |m: &Model, new: &str| {
+            let root = &m.tab("c1").unwrap().root;
+            let parent = root.walk().into_iter().find(|n| n.children().iter().any(|c| c.id == new)).unwrap();
+            (parent.children().iter().map(|c| c.id.clone()).collect::<Vec<_>>(), matches!(parent.kind, Kind::Row { .. }))
+        };
+        for (axis, before) in [(Axis::Row, true), (Axis::Column, true), (Axis::Row, false), (Axis::Column, false)] {
+            // A lone pane: wrapped.
+            let mut m = model_with_one();
+            assert!(m.split_with_on("x1", axis, before, viewer("x2")));
+            let want = if before { ["x2", "x1"] } else { ["x1", "x2"] };
+            assert_eq!(order(&m, "x2"), (want.map(String::from).to_vec(), axis == Axis::Row), "{axis:?} {before}");
+            assert_eq!(m.focused_pane().as_deref(), Some("x2"));
+            // In a parent of that axis, beside a target of a fixed size.
+            m.tab_mut("c1").unwrap().root.find_mut("x1").unwrap().size = Some(Size::Px { px: 240. });
+            assert!(m.split_with_on("x1", axis, before, viewer("x3")));
+            let want = if before { ["x2", "x3", "x1"] } else { ["x1", "x3", "x2"] };
+            assert_eq!(order(&m, "x3"), (want.map(String::from).to_vec(), axis == Axis::Row), "{axis:?} {before}");
+            let root = &m.tab("c1").unwrap().root;
+            assert_eq!(root.find("x1").unwrap().size, Some(Size::Px { px: 240. }), "{axis:?} {before}");
+            assert!(matches!(root.find("x3").unwrap().size, Some(Size::Weight { .. })), "{axis:?} {before}");
+        }
     }
 
     #[test]
