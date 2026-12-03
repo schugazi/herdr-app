@@ -1,8 +1,10 @@
-//! HERDR fork: a mod's own drag. `drag_value(value, {label})` makes an element a
-//! drag source carrying any JSON value, with GPUI's preview (the label) following
-//! the pointer over the whole window; `on_drag_over` and `on_drop_value` let any
-//! mod's element follow it and take it. A release where nothing takes it (a
-//! terminal, which takes only paths) drops nothing, and GPUI ends the drag there.
+//! HERDR fork: a mod's own drag. `drag_value(value, {label, panes})` makes an
+//! element a drag source carrying any JSON value, with GPUI's preview (the label)
+//! following the pointer over the whole window; `on_drag_over` and `on_drop_value`
+//! let any mod's element follow it and take it. With `panes`, the app takes a
+//! release on a pane's edge (`src/window/pane_drag.rs`). A release where nothing
+//! takes it (a terminal, which takes only paths) drops nothing, and GPUI ends the
+//! drag there.
 
 use std::cell::RefCell;
 

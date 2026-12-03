@@ -390,7 +390,7 @@ pub struct AppWindow {
     swapped: HashMap<String, String>,
     float_drag: Option<floats::FloatDrag>,
     pane_drag: Option<pane_drag::PaneDrag>,
-    /// HERDR fork: the pane and edge a mod's drag (`drag_value`) would open beside (`pane_drag.rs`).
+    /// HERDR fork: the pane and edge a mod's drag (`drag_value` with `panes`) would open beside (`pane_drag.rs`).
     value_drop: Option<(String, crate::layout::Edge)>,
     pane_grip_hover: Option<String>,
     /// Each pane's top row the grip sits centered in: its top header, else a strip.
